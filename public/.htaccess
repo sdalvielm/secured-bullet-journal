@@ -1,0 +1,81 @@
+# Secure Todo – Apache / LiteSpeed configuration for the app folder (e.g. public_html/todo/)
+# This file overrides the WordPress rewrite rules for this folder only.
+
+Options -Indexes
+DirectoryIndex index.html
+
+# ---------------------------------------------------------------- rewrites
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+
+  # Force HTTPS (WebCrypto and service workers require a secure context)
+  RewriteCond %{HTTPS} !=on
+  RewriteCond %{HTTP:X-Forwarded-Proto} !=https
+  RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]
+
+  # Never serve secrets, data or dotfiles
+  RewriteRule (^|/)\. - [F,L]
+  RewriteRule ^data(/|$) - [F,L]
+  RewriteRule ^api/config(\.sample)?\.php$ - [F,L]
+
+  # Serve precompressed Brotli / gzip files produced by the build
+  RewriteCond %{HTTP:Accept-Encoding} br
+  RewriteCond %{REQUEST_FILENAME}.br -f
+  RewriteRule ^(.+\.(?:js|css|html|svg|webmanifest|json))$ $1.br [L]
+
+  RewriteCond %{HTTP:Accept-Encoding} gzip
+  RewriteCond %{REQUEST_FILENAME}.gz -f
+  RewriteRule ^(.+\.(?:js|css|html|svg|webmanifest|json))$ $1.gz [L]
+
+  # Correct content types for the precompressed variants; stop mod_deflate double-compressing
+  RewriteRule \.js\.(br|gz)$ - [T=text/javascript,E=no-gzip:1,E=no-brotli:1]
+  RewriteRule \.css\.(br|gz)$ - [T=text/css,E=no-gzip:1,E=no-brotli:1]
+  RewriteRule \.html\.(br|gz)$ - [T=text/html,E=no-gzip:1,E=no-brotli:1]
+  RewriteRule \.svg\.(br|gz)$ - [T=image/svg+xml,E=no-gzip:1,E=no-brotli:1]
+  RewriteRule \.webmanifest\.(br|gz)$ - [T=application/manifest+json,E=no-gzip:1,E=no-brotli:1]
+  RewriteRule \.json\.(br|gz)$ - [T=application/json,E=no-gzip:1,E=no-brotli:1]
+</IfModule>
+
+<IfModule mod_headers.c>
+  <FilesMatch "\.br$">
+    Header set Content-Encoding br
+    Header append Vary Accept-Encoding
+  </FilesMatch>
+  <FilesMatch "\.gz$">
+    Header set Content-Encoding gzip
+    Header append Vary Accept-Encoding
+  </FilesMatch>
+</IfModule>
+
+# Fallback: compress on the fly anything not precompressed (incl. API JSON)
+<IfModule mod_deflate.c>
+  AddOutputFilterByType DEFLATE text/html text/css text/javascript application/javascript application/json application/manifest+json image/svg+xml
+</IfModule>
+
+<IfModule mod_mime.c>
+  AddType application/manifest+json .webmanifest
+  AddType text/javascript .js .mjs
+</IfModule>
+
+# ---------------------------------------------------------------- security headers
+<IfModule mod_headers.c>
+  # Keep in sync with CSP in vite.config.js
+  Header always set Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; worker-src 'self'; manifest-src 'self'; font-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set Referrer-Policy "no-referrer"
+  Header always set X-Frame-Options "DENY"
+  Header always set Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+  Header always set Cross-Origin-Opener-Policy "same-origin"
+  Header always set Strict-Transport-Security "max-age=31536000" "expr=%{HTTPS} == 'on'"
+  Header unset X-Powered-By
+
+  # ------------------------------------------------------------ caching
+  # Hashed build assets never change → cache forever
+  <If "%{REQUEST_URI} =~ m#/assets/#">
+    Header set Cache-Control "public, max-age=31536000, immutable"
+  </If>
+  # App shell, service worker and manifest must always be revalidated so updates are seen
+  <FilesMatch "(^index\.html|^sw\.js|^registerSW\.js|^workbox-.*\.js|\.webmanifest)(\.br|\.gz)?$">
+    Header set Cache-Control "no-cache"
+  </FilesMatch>
+</IfModule>
